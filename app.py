@@ -288,27 +288,83 @@ for player in ["Casual", "Average", "Engaged"]:
 st.dataframe(pd.DataFrame(recap), use_container_width=True, hide_index=True)
 
 
-# ── Recommandation ───────────────────────────────────────────
-with st.expander("Recommandation equipe design", expanded=False):
-    st.markdown("""
-**1. Probleme confirme** : le mur Rare arrive avant J30 pour Casual et Average.
-Les Shards s'accumulent plus vite que les Tokens arrivent — la tension devient frustration dès que Rare / Epic arrivent simultanément.
+# ── Recommandation dynamique ─────────────────────────────────
+def _wall(player, scenario):
+    sub = df[(df.player == player) & (df.scenario == scenario)]
+    v = sub[sub.frustrated]["day"].min()
+    return int(v) if not pd.isna(v) else None
 
-**2. Scenario A (earn session-scaled)**
-- Repousse le mur Engaged sans affecter Casual (gain faible sur Average, trop pres du seuil)
-- Risque : earn variable difficile a anticiper pour le joueur
+def _done_rare(player, scenario):
+    return int(df[(df.player == player) & (df.scenario == scenario) & (df.day == 30)].iloc[0]["done_rare"])
 
-**3. Scenario B (Rare -25%)**
-- Repousse significativement le mur Average
-- Pousse plus de joueurs vers Epic — verifier que Epic reste suffisamment tendu
-- Plus lisible : le sticker price change, le joueur le voit directement
+def _done_epic(player, scenario):
+    return int(df[(df.player == player) & (df.scenario == scenario) & (df.day == 30)].iloc[0]["done_epic"])
 
-**4. Recommandation prioritaire** : shipper Scenario B en premier (impact visible, A/B testable rapidement),
-puis Scenario A en suivi ciblant les cohortes Engaged.
-KPIs a suivre : taux d'upgrade Rare post-changement et retention D14 / D30.
+walls_base = {p: _wall(p, "baseline") for p in ["Casual", "Average", "Engaged"]}
+walls_A    = {p: _wall(p, "A")        for p in ["Casual", "Average", "Engaged"]}
+walls_B    = {p: _wall(p, "B")        for p in ["Casual", "Average", "Engaged"]}
 
-> *Donnees reelles utiles pour calibrer : distribution earn par decile, taux de completion Shard par tier,
-> nombre exact d'items par tier dans le roster.*
-    """)
+def _fmt(w): return f"J{w}" if w else "jamais"
+
+# Gains des scenarios par profil
+def _gain_label(base, scen):
+    if base is None and scen is None:
+        return "aucun effet (pas de mur)"
+    if base is None:
+        return "cree un mur"
+    if scen is None:
+        return f"supprime le mur (etait {_fmt(base)})"
+    diff = scen - base
+    if diff > 0:
+        return f"repousse le mur de {diff}j ({_fmt(base)} -> {_fmt(scen)})"
+    if diff == 0:
+        return "aucun effet"
+    return f"avance le mur de {abs(diff)}j"
+
+# Tension Epic avec Scenario B
+epic_base = {p: _done_epic(p, "baseline") for p in ["Casual", "Average", "Engaged"]}
+epic_B    = {p: _done_epic(p, "B")        for p in ["Casual", "Average", "Engaged"]}
+epic_increase = sum(epic_B[p] - epic_base[p] for p in ["Casual", "Average", "Engaged"])
+
+# Quelle action recommander en premier
+players_frustrated = [p for p, w in walls_base.items() if w is not None]
+b_better_than_a = sum(
+    (walls_B[p] or 31) - (walls_A[p] or 31) for p in players_frustrated
+) > 0
+
+with st.expander("Recommandation equipe design", expanded=True):
+    st.markdown("#### Diagnostic")
+    frustrated_str = ", ".join(players_frustrated) if players_frustrated else "aucun"
+    if players_frustrated:
+        details = "  \n".join(f"- **{p}** : mur a {_fmt(walls_base[p])}" for p in players_frustrated)
+        st.markdown(f"Le mur de frustration (queue >= {frustration_threshold}) touche : **{frustrated_str}**\n\n{details}")
+    else:
+        st.success("Aucun profil n'atteint le seuil de frustration avec ces parametres.")
+
+    st.markdown("#### Impact Scenario A (earn session-scaled)")
+    for p in ["Casual", "Average", "Engaged"]:
+        st.markdown(f"- **{p}** : {_gain_label(walls_base[p], walls_A[p])}")
+
+    st.markdown("#### Impact Scenario B (Rare -{:.0f}%)".format(rare_discount))
+    for p in ["Casual", "Average", "Engaged"]:
+        st.markdown(f"- **{p}** : {_gain_label(walls_base[p], walls_B[p])}")
+    if epic_increase > 0:
+        st.caption(f"Scenario B genere {epic_increase} upgrade(s) Epic supplementaire(s) au total sur 30j — verifier que la tension Epic reste suffisante.")
+
+    st.markdown("#### Recommandation")
+    if not players_frustrated:
+        st.info("Parametres actuels : pas de mur detecte. L'economie est en tension saine sur les 30 jours.")
+    elif b_better_than_a:
+        st.success(
+            f"**Priorite : Scenario B** — repousse le mur plus efficacement que A pour les profils touches. "
+            f"Simple a A/B tester (sticker price visible). "
+            f"Suivre ensuite Scenario A pour les cohortes Engaged si le mur persiste apres J{walls_B.get('Engaged') or 30}."
+        )
+    else:
+        st.success(
+            f"**Priorite : Scenario A** — plus efficace que B sur ces parametres. "
+            f"Attention au plafond earn ({ceiling} tok/j) pour ne pas sur-approvisionner les profils les plus actifs."
+        )
+    st.caption("KPIs a suivre en live test : taux d'upgrade Rare post-changement, retention D14 / D30.")
 
 st.caption("Merge Rush — Economy Working Session | Q4 Pre-work")
