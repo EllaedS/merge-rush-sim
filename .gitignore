@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+*.pyo
+*.xlsm
+simulation_results.csv
+queue_baseline.png
+queue_scenarios.png
+balance_baseline.png
+.claude/
